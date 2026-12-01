@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -619,6 +621,7 @@ func (idx *Index) lookup(label string) []int {
 type SearchOptions struct {
 	Mode  string
 	Limit int
+	Path  string // Repository-relative file or directory with slash separators.
 }
 
 type Hit struct {
@@ -638,6 +641,11 @@ func Search(idx *Index, query string, opts SearchOptions) ([]Hit, error) {
 	default:
 		return nil, fmt.Errorf("unknown search mode %q", opts.Mode)
 	}
+	scope := strings.TrimSuffix(opts.Path, "/")
+	if opts.Path != "" && !fs.ValidPath(scope) {
+		return nil, fmt.Errorf("invalid repository-relative search path %q", opts.Path)
+	}
+	scopePrefix := scope + "/"
 	terms := make(map[string]int)
 	words(query, func(word string) { terms[word] = 1 })
 	if len(terms) == 0 {
@@ -665,8 +673,9 @@ func Search(idx *Index, query string, opts SearchOptions) ([]Hit, error) {
 		}
 	}
 
-	seed, neighbor := make([]float64, n), make([]float64, n)
+	var seed, neighbor []float64
 	if opts.Mode != "lexical" {
+		seed, neighbor = make([]float64, n), make([]float64, n)
 		for id, score := range bm25 {
 			if score > 0 {
 				seed[id] = score / maxBM25
@@ -689,10 +698,29 @@ func Search(idx *Index, query string, opts SearchOptions) ([]Hit, error) {
 		}
 	}
 
-	queryVector := embedding(terms)
-	queryNorm := math.Sqrt(float64(dot(queryVector, queryVector)))
+	var queryVector [128]int8
+	var queryNorm float64
+	if opts.Mode == "hybrid" {
+		queryVector = embedding(terms)
+		queryNorm = math.Sqrt(float64(dot(queryVector, queryVector)))
+	}
 	results := make([]Hit, 0)
+	compareHits := func(a, b Hit) int {
+		if order := cmp.Compare(b.Score, a.Score); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Symbol.ID, b.Symbol.ID)
+	}
+	// Periodically keep only the best hits so a small limit does not
+	// accumulate and sort every match in a large index.
+	compactAt := 0
+	if opts.Limit <= n/2 {
+		compactAt = 2 * opts.Limit
+	}
 	for id, s := range idx.symbols {
+		if scope != "" && scope != "." && s.Path != scope && !strings.HasPrefix(s.Path, scopePrefix) {
+			continue
+		}
 		hit := Hit{Symbol: s.Symbol, BM25: bm25[id]}
 		if opts.Mode == "lexical" {
 			hit.Score = hit.BM25
@@ -714,15 +742,13 @@ func Search(idx *Index, query string, opts SearchOptions) ([]Hit, error) {
 		}
 		if hit.Score > 0 {
 			results = append(results, hit)
+			if len(results) == compactAt {
+				slices.SortFunc(results, compareHits)
+				results = results[:opts.Limit]
+			}
 		}
 	}
-	sort.Slice(results, func(i, j int) bool {
-		a, b := results[i], results[j]
-		if a.Score == b.Score {
-			return a.Symbol.ID < b.Symbol.ID
-		}
-		return a.Score > b.Score
-	})
+	slices.SortFunc(results, compareHits)
 	return results[:min(len(results), opts.Limit)], nil
 }
 

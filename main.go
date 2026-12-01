@@ -17,7 +17,7 @@ const defaultIndex = ".cadastre.idx"
 
 const usage = `Usage:
   cadastre index <dir> [--out .cadastre.idx] [--force] [--json]
-  cadastre query <text> [--index .cadastre.idx] [--mode hybrid|lexical|graph] [--limit 10] [--json]
+  cadastre query <text> [--index .cadastre.idx] [--mode hybrid|lexical|graph] [--limit 10] [--path <file-or-dir>] [--json]
   cadastre callers <symbol> [--index .cadastre.idx] [--depth 3] [--callees] [--json]
   cadastre stats [--index .cadastre.idx] [--json]
   cadastre mcp [--index .cadastre.idx]
@@ -51,6 +51,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	flags.Usage = func() {}
 	indexPath, mode := defaultIndex, "hybrid"
 	limit, depth := 10, 3
+	var searchPath string
 	var jsonOutput, force, callees bool
 	wantOperand := false
 	switch command {
@@ -61,6 +62,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	case "query":
 		flags.StringVar(&mode, "mode", "hybrid", "search mode")
 		flags.IntVar(&limit, "limit", 10, "result limit")
+		flags.StringVar(&searchPath, "path", "", "repository-relative file or directory")
 		wantOperand = true
 	case "callers":
 		flags.IntVar(&depth, "depth", 3, "maximum traversal depth")
@@ -118,7 +120,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 
 	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	if command == "query" {
-		results, err := Search(idx, operand, SearchOptions{Mode: mode, Limit: limit})
+		results, err := Search(idx, operand, SearchOptions{Mode: mode, Limit: limit, Path: searchPath})
 		if err != nil {
 			return err
 		}

@@ -29,6 +29,7 @@ cadastre index .
 cadastre index . --out .cadastre.idx --force --json
 cadastre query "request decoder" --mode hybrid --limit 10
 cadastre query "decodeRequest" --mode lexical --json
+cadastre query "request decoder" --path internal/http --limit 5
 cadastre query "decodeRequest" --mode graph
 cadastre callers decodeRequest --depth 3
 cadastre callers decodeRequest --callees --depth 2 --json
@@ -38,7 +39,10 @@ cadastre mcp --index .cadastre.idx
 
 The default index is `.cadastre.idx` in the current working directory.
 `query`, `callers`, `stats`, and `mcp` accept `--index` to read another file.
-Quote multiword queries. Graph traversal accepts a name, qualified name such
+Quote multiword queries. Use `--path` to return results from a repository-relative
+file or directory. Use slash separators, for example `internal/http` or
+`internal/http/server.go`. The filter applies before the result limit, and scores
+still use the full index and graph. Graph traversal accepts a name, qualified name such
 as `Worker.Run`, or exact ID such as `worker.go:42:Worker.Run`. If a name
 matches several symbols, traversal starts from all of them. Trace depth zero
 returns an empty traversal.
@@ -130,14 +134,15 @@ choose **View raw config**. Add the server to the `mcpServers` object in
 
 | Tool | Arguments |
 | --- | --- |
-| `cadastre_search` | `query` (required), `mode` (default `hybrid`), `limit` (default `10`) |
+| `cadastre_search` | `query` (required), `mode` (default `hybrid`), `limit` (default `10`), `path` (optional file or directory) |
 | `cadastre_callers` | `symbol` (required), `depth` (default `3`), `callees` (default `false`) |
 | `cadastre_symbol` | `symbol` (required) |
 | `cadastre_stats` | Empty object |
 
 Results are JSON in MCP text content. The server speaks newline-delimited
 JSON-RPC 2.0 and advertises MCP `2024-11-05`. Clients must support that
-revision. Stdio messages are limited to 1 MiB on input.
+revision and send `notifications/initialized` before listing or calling tools.
+Stdio messages are limited to 1 MiB on input.
 
 For client settings, see [Claude Code][claude], [Cursor][cursor], and
 [Google Antigravity][antigravity].
@@ -145,6 +150,12 @@ For client settings, see [Claude Code][claude], [Cursor][cursor], and
 [claude]: https://code.claude.com/docs/en/mcp
 [cursor]: https://cursor.com/docs/mcp
 [antigravity]: https://antigravity.google/docs/ide-mcp
+
+## Benchmark
+
+Run `go test -run '^$' -bench '^BenchmarkSearch$' -benchmem` to compare the
+three search modes with and without a path filter on a synthetic 10,000-symbol
+index.
 
 ## License
 

@@ -156,16 +156,16 @@ func TestIndexLanguagesAndIncremental(t *testing.T) {
 
 func TestHybridLexicalAndGraphRanking(t *testing.T) {
 	idx, _, _ := indexFixture(t)
-	lexical, err := Search(idx, "normalize", SearchOptions{"lexical", 10})
+	lexical, err := Search(idx, "normalize", SearchOptions{Mode: "lexical", Limit: 10})
 	if err != nil || len(lexical) != 0 {
 		t.Fatalf("lexical: %+v %v", lexical, err)
 	}
-	hybrid, err := Search(idx, "normalize", SearchOptions{"hybrid", 10})
+	hybrid, err := Search(idx, "normalize", SearchOptions{Mode: "hybrid", Limit: 10})
 	if err != nil || len(hybrid) == 0 || hybrid[0].Symbol.Name != "normalizer" ||
 		hybrid[0].BM25 != 0 || hybrid[0].Cosine <= 0 {
 		t.Fatalf("hybrid did not rank the trigram match first: %+v %v", hybrid, err)
 	}
-	graph, err := Search(idx, "run", SearchOptions{"graph", 50})
+	graph, err := Search(idx, "run", SearchOptions{Mode: "graph", Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}

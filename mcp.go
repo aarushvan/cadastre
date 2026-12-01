@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 )
 
 const mcpVersion = "2024-11-05"
@@ -53,6 +54,7 @@ var mcpTools = []mcpTool{
 		"query": map[string]any{"type": "string", "minLength": 1},
 		"mode":  map[string]any{"type": "string", "enum": []string{"hybrid", "lexical", "graph"}, "default": "hybrid"},
 		"limit": map[string]any{"type": "integer", "minimum": 1, "default": 10},
+		"path":  map[string]any{"type": "string", "description": "Repository-relative file or directory with slash separators"},
 	}, "query")},
 	{"cadastre_callers", "Trace incoming or outgoing calls breadth first.", toolSchema(map[string]any{
 		"symbol":  symbolInput,
@@ -68,6 +70,7 @@ var mcpTools = []mcpTool{
 type mcpServer struct {
 	idx         *Index
 	initialized bool
+	ready       bool
 }
 
 func serveMCP(in io.Reader, out io.Writer, idx *Index) error {
@@ -129,7 +132,10 @@ func (s *mcpServer) handle(raw json.RawMessage) *rpcReply {
 		return failure(nil, -32600, "Invalid Request")
 	}
 	if len(req.ID) == 0 {
-		// The server has no work to perform for initialization and cancellation notifications.
+		if req.Method == "notifications/initialized" && s.initialized &&
+			(len(req.Params) == 0 || req.Params[0] == '{') {
+			s.ready = true
+		}
 		return nil
 	}
 	switch req.ID[0] {
@@ -146,6 +152,19 @@ func (s *mcpServer) handle(raw json.RawMessage) *rpcReply {
 		if s.initialized {
 			return failure(req.ID, -32600, "Session already initialized")
 		}
+		var params struct {
+			ProtocolVersion string                     `json:"protocolVersion"`
+			Capabilities    map[string]json.RawMessage `json:"capabilities"`
+			ClientInfo      *struct {
+				Name    *string `json:"name"`
+				Version *string `json:"version"`
+			} `json:"clientInfo"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || params.ProtocolVersion == "" ||
+			params.Capabilities == nil || params.ClientInfo == nil ||
+			params.ClientInfo.Name == nil || params.ClientInfo.Version == nil {
+			return failure(req.ID, -32602, "Initialize requires protocolVersion, capabilities, and clientInfo with name and version")
+		}
 		s.initialized = true
 		result = map[string]any{
 			"protocolVersion": mcpVersion,
@@ -155,8 +174,8 @@ func (s *mcpServer) handle(raw json.RawMessage) *rpcReply {
 	case "ping":
 		result = map[string]any{}
 	case "tools/list", "tools/call":
-		if !s.initialized {
-			return failure(req.ID, -32002, "Initialize the session first")
+		if !s.ready {
+			return failure(req.ID, -32002, "Complete initialization and send notifications/initialized first")
 		}
 		if req.Method == "tools/list" {
 			var params struct {
@@ -214,7 +233,26 @@ func decodeParams(raw json.RawMessage, args any) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return dec.Decode(args)
+	if err := dec.Decode(args); err != nil {
+		return err
+	}
+	// encoding/json accepts null for scalars, but every tool field has a
+	// concrete type in the advertised schema.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	var nullFields []string
+	for field, value := range fields {
+		if bytes.Equal(value, []byte("null")) {
+			nullFields = append(nullFields, field)
+		}
+	}
+	if len(nullFields) != 0 {
+		sort.Strings(nullFields)
+		return fmt.Errorf("argument %q must not be null", nullFields[0])
+	}
+	return nil
 }
 
 var unknownTool = errors.New("unknown tool")
@@ -226,11 +264,12 @@ func (s *mcpServer) callTool(name string, raw json.RawMessage) (any, error) {
 			Query string `json:"query"`
 			Mode  string `json:"mode"`
 			Limit int    `json:"limit"`
+			Path  string `json:"path"`
 		}{Mode: "hybrid", Limit: 10}
 		if err := decodeParams(raw, &args); err != nil {
 			return nil, err
 		}
-		return Search(s.idx, args.Query, SearchOptions{args.Mode, args.Limit})
+		return Search(s.idx, args.Query, SearchOptions{Mode: args.Mode, Limit: args.Limit, Path: args.Path})
 	case "cadastre_callers":
 		args := struct {
 			Symbol  string `json:"symbol"`
