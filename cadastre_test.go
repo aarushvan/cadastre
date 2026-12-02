@@ -154,6 +154,43 @@ func TestIndexLanguagesAndIncremental(t *testing.T) {
 	}
 }
 
+func TestForceReindexesSameSizeAndTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.go")
+	filename := filepath.Join(dir, defaultIndex)
+	if err := os.WriteFile(source, []byte("package p\nfunc Old() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1700000000, 0)
+	if err := os.Chtimes(source, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildIndex(dir, filename, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("package p\nfunc New() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(source, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := BuildIndex(dir, filename, false)
+	if err != nil || cached.Reused != 1 || cached.Parsed != 0 {
+		t.Fatalf("incremental = %+v, %v", cached, err)
+	}
+	forced, err := BuildIndex(dir, filename, true)
+	if err != nil || forced.Parsed != 1 || forced.Reused != 0 {
+		t.Fatalf("forced = %+v, %v", forced, err)
+	}
+	idx, err := LoadIndex(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.lookup("New")) != 1 || len(idx.lookup("Old")) != 0 {
+		t.Fatalf("forced rebuild retained stale symbols: %+v", idx.labels)
+	}
+}
+
 func TestHybridLexicalAndGraphRanking(t *testing.T) {
 	idx, _, _ := indexFixture(t)
 	lexical, err := Search(idx, "normalize", SearchOptions{Mode: "lexical", Limit: 10})

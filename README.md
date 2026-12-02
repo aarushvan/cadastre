@@ -1,16 +1,20 @@
 # cadastre
 
-cadastre v0.1.0 indexes a local source tree and searches its declarations and
+[![CI](https://github.com/aarushvan/cadastre/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aarushvan/cadastre/actions/workflows/ci.yml)
+
+Cadastre indexes a local source tree and searches its declarations and
 call graph. It runs offline, uses only the Go standard library, and exposes
 the same index through a stdio MCP server.
 
-## Build
+## Quickstart
 
 Requires Go 1.23 or later.
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o cadastre .
-./cadastre version
+./cadastre index .
+./cadastre query BuildIndex --limit 5
+./cadastre callers BuildIndex --depth 2
 go test -race ./...
 ```
 
@@ -19,6 +23,7 @@ macOS system libraries with CGO disabled.
 
 Release tags beginning with `v` produce `cadastre-darwin-arm64`,
 `cadastre-linux-x86_64`, `cadastre-linux-arm64`, and `SHA256SUMS`.
+Download them from the [releases page](https://github.com/aarushvan/cadastre/releases/latest).
 
 ## Use
 
@@ -52,6 +57,12 @@ returns an empty traversal.
 | `lexical` | BM25 over symbol names, bodies, and indexed documentation |
 | `hybrid` | BM25 and exact-name matches, signed-int8 cosine, and one-hop graph signals |
 | `graph` | Named and lexical seeds, their one-hop neighbors, and degree for matching nodes |
+
+## Architecture
+
+`extract.go` reads declarations and call sites. `index.go` handles the
+source walk, incremental cache, search, and graph traversal. The CLI and
+the stdio server in `mcp.go` use the same index and ranking functions.
 
 The vectors are deterministic 128-dimensional signed int8 feature hashes.
 Identifier components and character trigrams contribute signed counts,
@@ -153,9 +164,19 @@ For client settings, see [Claude Code][claude], [Cursor][cursor], and
 
 ## Benchmark
 
-Run `go test -run '^$' -bench '^BenchmarkSearch$' -benchmem` to compare the
-three search modes with and without a path filter on a synthetic 10,000-symbol
-index.
+```sh
+go test -run '^$' -bench '^BenchmarkSearch$' -benchmem
+```
+
+Measured on an Apple M5 with Go 1.27.4 (`darwin/arm64`). Each query asks
+for 10 results from a synthetic 10,000-symbol index. The scoped query
+limits matches to one of the 10 packages.
+
+| Mode | All packages (ns/op) | One package (ns/op) | B/op | Allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| Lexical | 323,786 | 67,246 | 92,576 | 7 |
+| Hybrid | 1,301,641 | 187,547 | 256,416 | 9 |
+| Graph | 350,886 | 89,545 | 256,416 | 9 |
 
 ## License
 
