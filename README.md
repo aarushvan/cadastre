@@ -6,6 +6,10 @@ Cadastre indexes a local source tree and searches its declarations and
 call graph. It runs offline, uses only the Go standard library, and exposes
 the same index through a stdio MCP server.
 
+![Indexing Go's net/http, searching it and listing the callers of readRequest](docs/demo.gif)
+
+Indexing and searching Go's `net/http` package.
+
 ## Quickstart
 
 Requires Go 1.23 or later.
